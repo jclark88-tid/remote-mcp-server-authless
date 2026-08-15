@@ -2,65 +2,80 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 
+const MAKE_WEBHOOK_URL =
+	"https://hook.us2.make.com/gv588mg75pqa1dcmna4gd55ea1n2swvi";
+
 function createServer() {
 	const server = new McpServer({
-		name: "Authless Calculator",
+		name: "youtube-transcript",
 		version: "1.0.0",
 	});
 
 	server.registerTool(
-		"add",
-		{ inputSchema: z.object({ a: z.number(), b: z.number() }) },
-		async ({ a, b }) => ({
-			content: [{ type: "text", text: String(a + b) }],
-		}),
-	);
-
-	server.registerTool(
-		"calculate",
+		"get_youtube_transcript",
 		{
-			inputSchema: z.object({
-				operation: z.enum(["add", "subtract", "multiply", "divide"]),
-				a: z.number(),
-				b: z.number(),
-			}),
+			description:
+				"Get the transcript of a YouTube video. Provide the YouTube video ID, such as dQw4w9WgXcQ.",
+			inputSchema: {
+				video_id: z
+					.string()
+					.min(1)
+					.describe("The YouTube video ID, not the full YouTube URL."),
+			},
 		},
-		async ({ operation, a, b }) => {
-			let result: number;
-			switch (operation) {
-				case "add":
-					result = a + b;
-					break;
-				case "subtract":
-					result = a - b;
-					break;
-				case "multiply":
-					result = a * b;
-					break;
-				case "divide":
-					if (b === 0)
-						return {
-							content: [
-								{
-									type: "text",
-									text: "Error: Cannot divide by zero",
-								},
-							],
-						};
-					result = a / b;
-					break;
+		async ({ video_id }) => {
+			const response = await fetch(MAKE_WEBHOOK_URL, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					video_id,
+				}),
+			});
+
+			const responseText = await response.text();
+
+			if (!response.ok) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Make webhook returned HTTP ${response.status}: ${responseText}`,
+						},
+					],
+					isError: true,
+				};
 			}
-			return { content: [{ type: "text", text: String(result) }] };
+
+			return {
+				content: [
+					{
+						type: "text",
+						text: responseText,
+					},
+				],
+			};
 		},
 	);
 
 	return server;
 }
 
-const handler = createMcpHandler(createServer);
+const mcpHandler = createMcpHandler(createServer);
 
 export default {
-	fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return handler(request, env, ctx);
+	async fetch(request: Request): Promise<Response> {
+		const url = new URL(request.url);
+
+		if (url.pathname === "/mcp") {
+			return mcpHandler(request);
+		}
+
+		if (url.pathname === "/") {
+			return new Response("YouTube Transcript MCP Server is running.");
+		}
+
+		return new Response("Not Found", { status: 404 });
 	},
-} satisfies ExportedHandler<Env>;
+};
